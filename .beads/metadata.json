@@ -1,0 +1,7 @@
+{
+  "database": "dolt",
+  "backend": "dolt",
+  "dolt_mode": "embedded",
+  "dolt_database": "teleport",
+  "project_id": "e824f4b0-75a0-4b5b-b9e4-daf83e66d30c"
+}
