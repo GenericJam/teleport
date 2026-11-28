@@ -1,0 +1,37 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "teleport",
+  "main": "src/index.ts",
+  "account_id": "4d1f1b8c1e7ed3f1809f198e4509ec7f",
+  "compatibility_date": "2026-11-27",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "ROOMS", "class_name": "Room" }]
+  },
+  // Per-IP limits (key: CF-Connecting-IP), counted per Cloudflare location.
+  // Generous on purpose: phones behind carrier NAT share an IP, and both
+  // peers on one Wi-Fi share one too.
+  "ratelimits": [
+    {
+      // POST /rooms. A person makes a few invites a minute at most.
+      "name": "CREATE_LIMITER",
+      "namespace_id": "7301",
+      "simple": { "limit": 20, "period": 60 }
+    },
+    {
+      // WebSocket joins; each one that gets a slot also mints TURN
+      // credentials, so this is the TURN issuance limit too.
+      "name": "JOIN_LIMITER",
+      "namespace_id": "7302",
+      "simple": { "limit": 30, "period": 60 }
+    }
+  ],
+  // The free plan only offers SQLite-backed Durable Objects.
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }]
+  // Secrets (wrangler secret put): TURN_KEY_ID, TURN_KEY_API_TOKEN.
+}
