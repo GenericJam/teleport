@@ -8,7 +8,9 @@ defmodule Teleport.Wire do
       `ts` unix ms).
     * `{:ack, id}`: message `id` arrived; its sender shows "Delivered".
     * `{:call, action}`: `:start_voice`, `:accept`, `:decline` or `:end`.
-    * `{:media, muted}`: the sender's microphone is (un)muted.
+    * `{:media, muted, camera}`: the sender's microphone is (un)muted and
+      its camera is on or off. `camera` is absent from an app that predates
+      video, which never sends video: it decodes as `false`.
     * `:bye`: the sender is leaving.
 
   `decode/1` answers `:ignore` for a `type` it doesn't know, so a newer app
@@ -29,7 +31,7 @@ defmodule Teleport.Wire do
           | {:msg, String.t(), String.t(), integer()}
           | {:ack, String.t()}
           | {:call, action()}
-          | {:media, boolean()}
+          | {:media, boolean(), boolean()}
           | :bye
 
   @doc "The longest chat message, in characters."
@@ -48,8 +50,8 @@ defmodule Teleport.Wire do
     JSON.encode!(%{type: "call", action: wire})
   end
 
-  def encode({:media, muted}) when is_boolean(muted),
-    do: JSON.encode!(%{type: "media", muted: muted})
+  def encode({:media, muted, camera}) when is_boolean(muted) and is_boolean(camera),
+    do: JSON.encode!(%{type: "media", muted: muted, camera: camera})
 
   def encode(:bye), do: JSON.encode!(%{type: "bye"})
 
@@ -77,8 +79,11 @@ defmodule Teleport.Wire do
   defp from_json("call", %{"action" => action}) when is_map_key(@actions, action),
     do: {:ok, {:call, Map.fetch!(@actions, action)}}
 
-  defp from_json("media", %{"muted" => muted}) when is_boolean(muted),
-    do: {:ok, {:media, muted}}
+  defp from_json("media", %{"muted" => muted} = message)
+       when is_boolean(muted) and
+              (not is_map_key(message, "camera") or
+                 is_boolean(:erlang.map_get("camera", message))),
+       do: {:ok, {:media, muted, Map.get(message, "camera", false)}}
 
   defp from_json("bye", _message), do: {:ok, :bye}
 

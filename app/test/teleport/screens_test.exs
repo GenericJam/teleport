@@ -7,13 +7,16 @@ defmodule Teleport.ScreensTest do
 
   alias Teleport.{
     ChatScreen,
+    FakeCamera,
     HomeScreen,
     InviteScreen,
     JoinScreen,
     Session,
     Settings,
     SettingsScreen,
+    Style,
     VerifyScreen,
+    VideoScreen,
     VoiceScreen
   }
 
@@ -308,16 +311,177 @@ defmodule Teleport.ScreensTest do
       assert_renderable(view)
       assert text(view) =~ "Ringing…"
       assert text(view) =~ "Maya R."
+      refute video_button(view).props.on_tap
 
       from_peer(session, {:call, :accept})
       view = render_info(view, receive_snapshot(session, &(&1.call == :active)))
       assert text(view) =~ ~r/\d\d:\d\d/
+      assert video_button(view).props.on_tap
 
       from_peer(session, {:call, :end})
       view = render_info(view, receive_snapshot(session, &(&1.call == :idle)))
       assert view.socket.__mob__.nav_action == {:pop}
     end
+
+    test "Video opens the video screen, which turns the camera on" do
+      session = active_call()
+      view = mount_screen(VoiceScreen) |> render_info({:tap, :video})
+      assert {:push, VideoScreen, %{"camera" => "on"}} = view.socket.__mob__.nav_action
+
+      view = mount_screen(VideoScreen, %{"camera" => "on"})
+      assert_received :camera_on
+      render_info(view, :camera_on)
+      assert %{camera: true} = await(session, & &1.camera)
+      assert FakeCamera.state()
+    end
+
+    test "their camera coming on opens the video screen" do
+      session = active_call()
+      view = mount_screen(VoiceScreen)
+      from_peer(session, {:media, false, true})
+      view = render_info(view, receive_snapshot(session, & &1.remote_camera))
+      assert navigated_to(view) == VideoScreen
+    end
   end
+
+  describe "Video call" do
+    test "their video fills the screen under the bars, with my self-view" do
+      session = active_call(camera: true)
+      from_peer(session, {:media, false, true})
+      await(session, & &1.remote_camera)
+      view = mount_screen(VideoScreen)
+      assert_renderable(view)
+
+      # The 390 × 844 screen the host stands in for, covered by the video.
+      assert %{props: %{id: :remote_video, width: 390, height: 844, fit: :cover}} =
+               find(view, :native_view, module: MobWebrtc.VideoView)
+
+      assert %{props: %{id: :self_view, width: 104, height: 152}} =
+               find(view, :native_view, module: MobCamera.PreviewView)
+
+      text = text(view)
+      assert text =~ "Maya R."
+      assert text =~ ~r/\d\d:\d\d/
+      assert text =~ "Direct · encrypted"
+      refute text =~ "Camera off"
+
+      for label <- ["Mute microphone", "Turn camera off", "Flip camera", "Open chat", "End call"],
+          do: assert(find(view, :box, accessibility_label: label), "no #{label} button")
+
+      # Nothing toggled off: no button on the light background.
+      refute find(view, :box, background: Style.text())
+    end
+
+    test "cameras off: their avatar and name, Camera off, and the toggles invert" do
+      session = active_call()
+      Session.set_muted(session, true)
+      await(session, & &1.muted)
+      view = mount_screen(VideoScreen)
+      assert_renderable(view)
+
+      refute find(view, :native_view)
+      assert find(view, :text, text: "MR")
+      assert [_, _] = find_all(view, :text, text: "Camera off")
+
+      assert %{props: %{background: light}} =
+               find(view, :box, accessibility_label: "Turn camera on")
+
+      assert %{props: %{background: ^light}} =
+               find(view, :box, accessibility_label: "Unmute microphone")
+
+      assert light == Style.text()
+    end
+
+    test "the bar drives the call: camera, flip, chat, end" do
+      session = active_call(camera: true)
+      view = mount_screen(VideoScreen)
+
+      render_info(view, {:tap, :flip})
+      assert %{facing: :back} = await(session, &(&1.facing == :back))
+
+      render_info(view, {:tap, :camera})
+      assert %{camera: false} = await(session, &(not &1.camera))
+      assert FakeCamera.state() == nil
+
+      assert {:pop_to, ChatScreen} = render_info(view, {:tap, :chat}).socket.__mob__.nav_action
+      assert %{call: :active} = Session.snapshot(session)
+
+      assert {:pop_to, ChatScreen} = render_info(view, {:tap, :end}).socket.__mob__.nav_action
+      assert %{call: :idle} = await(session, &(&1.call == :idle))
+    end
+
+    test "the call ending elsewhere returns to Chat" do
+      session = active_call(camera: true)
+      view = mount_screen(VideoScreen)
+      from_peer(session, {:call, :end})
+      # Earlier snapshots in the mailbox are idle too (before the call).
+      view = render_info(view, {:teleport_session, session, await(session, &(&1.call == :idle))})
+      assert {:pop_to, ChatScreen} = view.socket.__mob__.nav_action
+      assert FakeCamera.state() == nil
+    end
+
+    test "a refused camera shows Camera access is off, and the call carries on" do
+      session = active_call()
+      view = mount_screen(VideoScreen) |> render_info({:permission, :camera, :denied})
+      assert_renderable(view)
+      assert text(view) =~ "Camera access is off"
+      assert find(view, :box, accessibility_label: "Open Settings")
+      # Only nodes: a stray UI.push_down/0 marker blanks the page on a device.
+      assert stray_children(tree(view)) == []
+
+      assert %{camera_access: :denied, camera: false, call: :active} =
+               await(session, &(&1.camera_access == :denied))
+
+      view = render_info(view, {:tap, :dismiss_camera_prompt})
+      refute text(view) =~ "Camera access is off"
+      assert find(view, :box, accessibility_label: "Turn camera on")
+
+      render_info(view, {:permission, :camera, :granted})
+      assert %{camera: true, camera_access: :granted} = await(session, & &1.camera)
+    end
+  end
+
+  describe "Return to call" do
+    test "Chat in a call leads back to Voice, or to Video with a camera on" do
+      session = active_call()
+      view = mount_screen(ChatScreen)
+      assert find(view, :box, id: :return_to_call)
+      assert navigated_to(render_info(view, {:tap, :return_to_call})) == VoiceScreen
+
+      from_peer(session, {:media, false, true})
+      view = render_info(view, receive_snapshot(session, & &1.remote_camera))
+      assert navigated_to(render_info(view, {:tap, :return_to_call})) == VideoScreen
+
+      Session.end_call(session)
+      view = render_info(view, {:teleport_session, session, await(session, &(&1.call == :idle))})
+      refute find(view, :box, id: :return_to_call)
+    end
+  end
+
+  # An active call on the registered session, with the camera permission
+  # granted and, with `camera: true`, this phone's camera on.
+  defp active_call(opts \\ []) do
+    {session, _signal} = registered_session()
+    Session.set_mic(session, :granted)
+    Session.set_camera_access(session, :granted)
+    Session.start_call(session)
+    from_peer(session, {:call, :accept})
+    await(session, &(&1.call == :active))
+
+    if opts[:camera] do
+      Session.set_camera(session, true)
+      await(session, & &1.camera)
+    end
+
+    session
+  end
+
+  defp video_button(view), do: find(view, :box, accessibility_label: "Switch to video")
+
+  defp stray_children(%{children: children}),
+    do: Enum.flat_map(List.wrap(children), &if(is_map(&1), do: stray_children(&1), else: [&1]))
+
+  defp stray_children(_node), do: []
 
   describe "Settings" do
     test "renders and keeps the name" do

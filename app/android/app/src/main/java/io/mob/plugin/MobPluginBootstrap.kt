@@ -17,6 +17,9 @@ object MobPluginBootstrap {
         io.mob.webrtc.MobWebrtcVideoBridge.register()
         handOff(io.mob.webrtc.MobWebrtcVideoBridge, activity)
         collectPermissionProvider(io.mob.webrtc.MobWebrtcVideoBridge)
+        io.mob.camera.MobCameraBridge.register()
+        handOff(io.mob.camera.MobCameraBridge, activity)
+        collectPermissionProvider(io.mob.camera.MobCameraBridge)
     }
 
     // Returns the first plugin-supplied Android permission mapping for `cap`,
@@ -50,6 +53,10 @@ object MobPluginBootstrap {
         // mob_webrtc: MobWebrtc_VideoView
         com.genericjam.teleport.MobNativeViewRegistry.register("MobWebrtc_VideoView") { props, send ->
             io.mob.webrtc.MobWebrtcVideoView(props, send)
+        }
+        // mob_camera: MobCamera_PreviewView
+        com.genericjam.teleport.MobNativeViewRegistry.register("MobCamera_PreviewView") { props, send ->
+            io.mob.camera.MobCameraPreviewView(props, send)
         }
     }
 }

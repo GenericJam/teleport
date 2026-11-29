@@ -2,8 +2,8 @@ defmodule Teleport.Session do
   @moduledoc """
   One pairing with another phone, from invite to goodbye: the signaling
   connection, the `MobWebrtc` peer, the `"tp"` data channel (`Teleport.Wire`:
-  names, chat, delivery acks, voice call control) and the voice
-  (`MobWebrtc.Audio`).
+  names, chat, delivery acks, call control), the voice (`MobWebrtc.Audio`)
+  and the video (`Teleport.Camera` out, `MobWebrtc.Video` in).
 
   There is one session at a time, registered as `Teleport.Session`; it
   outlives the screens that show it (Share invite → Verify → Chat → Voice).
@@ -16,10 +16,12 @@ defmodule Teleport.Session do
   The host creates a room and connects; the guest connects with the code.
   The host is always the offerer: on `peer_joined`, or straight away when
   its welcome says `peer_present` (it reconnected while the guest stayed).
-  The host adds its audio track and the `"tp"` channel before offering; the
-  guest answers with a fresh peer, adding its audio track after the offer so
-  the answer is `sendrecv` on the offered transceiver. Candidates trickle
-  both ways; those that arrive before the remote description wait for it.
+  The host adds its audio and video tracks and the `"tp"` channel before
+  offering; the guest answers with a fresh peer, adding its tracks after the
+  offer so the answer is `sendrecv` on the offered transceivers. Both pin
+  video to H264 (`video_codec: :h264`), what `MobWebrtc.send_h264/4` sends.
+  Candidates trickle both ways; those that arrive before the remote
+  description wait for it.
 
   The safety words come from the two DTLS fingerprints in the local and
   remote SDP (`Teleport.SafetyWords`); the route from the selected
@@ -36,14 +38,28 @@ defmodule Teleport.Session do
   timestamps, the microphone stays open) plus a `media` message so the other
   side can show it.
 
+  ## Video
+
+  The video track is negotiated with the pairing too, so turning the camera
+  on never renegotiates. In an active call, `set_camera(true)` (once the
+  camera permission is granted) starts the camera's H264 stream; each frame
+  it sends this process goes out with `MobWebrtc.send_h264/4`, a keyframe
+  request from the other phone (RTCP PLI) asks the encoder for one, and a
+  `media` message tells the other phone the camera is on. The other phone's
+  video is decoded into the `MobWebrtc.VideoView` named `remote_view/0` by a
+  `MobWebrtc.Video`, running while a call is active. The camera stops
+  wherever the call ends (`end_call_state/1`): hanging up, the peer leaving,
+  a failure, the app going to the background, `leave/1`.
+
   ## Options
 
   `:role` (`:host` or `:guest`), `:code` (the guest's), `:name` (this
   phone's display name, sent in `hello`), `:signal_url` (default
   `config :teleport, :signal_url`). Seams for tests: `:signal` (default
   `Teleport.Signal.WebSocket`), `:audio` (default `MobWebrtc.Audio`),
-  `:peer_opts` (extra `MobWebrtc.start_peer/1` options), `:name_as`
-  (register under another name, or `nil` for none).
+  `:camera` (default `Teleport.Camera`), `:peer_opts` (extra
+  `MobWebrtc.start_peer/1` options), `:name_as` (register under another
+  name, or `nil` for none).
   """
 
   use GenServer
@@ -56,6 +72,9 @@ defmodule Teleport.Session do
   @channel "tp"
   @route_ms 5_000
   @stats_ms 1_000
+  @remote_view :remote_video
+  # The camera's stream (docs/contracts.md §2): portrait, sized for a call.
+  @video_stream [width: 480, height: 640, fps: 24, bitrate: 800_000]
   @app_version Mix.Project.config()[:version]
 
   @type status ::
@@ -93,6 +112,11 @@ defmodule Teleport.Session do
           muted: boolean(),
           peer_muted: boolean(),
           audio: map() | nil,
+          camera: boolean(),
+          facing: :front | :back,
+          camera_access: :unknown | :granted | :denied,
+          remote_camera: boolean(),
+          video: map() | nil,
           notice: String.t() | nil,
           error: String.t() | nil,
           verified: boolean(),
@@ -140,6 +164,19 @@ defmodule Teleport.Session do
   def set_muted(session \\ __MODULE__, muted) when is_boolean(muted),
     do: cast(session, {:muted, muted})
 
+  @doc "The camera permission's answer; the camera waits for it."
+  def set_camera_access(session \\ __MODULE__, result) when result in [:granted, :denied],
+    do: cast(session, {:camera_access, result})
+
+  @doc "Turns this phone's camera on or off in an active call; the other phone is told."
+  def set_camera(session \\ __MODULE__, on) when is_boolean(on), do: cast(session, {:camera, on})
+
+  @doc "Switches between the front and the back camera (the next stream's, when off)."
+  def flip_camera(session \\ __MODULE__), do: cast(session, :flip_camera)
+
+  @doc "The id of the `MobWebrtc.VideoView` the other phone's video is decoded into."
+  def remote_view, do: @remote_view
+
   @doc "Clears the one-off notice (a declined call, say) once shown."
   def clear_notice(session \\ __MODULE__), do: cast(session, :clear_notice)
 
@@ -167,8 +204,8 @@ defmodule Teleport.Session do
 
   @impl true
   def init(opts) do
-    # MobWebrtc.Audio links to the process that starts it: an audio crash
-    # ends the voice, not the session.
+    # MobWebrtc.Audio and MobWebrtc.Video link to the process that starts
+    # them: a media crash ends that media, not the session.
     Process.flag(:trap_exit, true)
     :timer.send_interval(@stats_ms, :stats)
     role = Keyword.fetch!(opts, :role)
@@ -179,17 +216,22 @@ defmodule Teleport.Session do
       signal_url: Keyword.get_lazy(opts, :signal_url, &signal_url/0),
       signal_mod: Keyword.get(opts, :signal, Teleport.Signal.WebSocket),
       audio_mod: Keyword.get(opts, :audio, MobWebrtc.Audio),
+      camera_mod: Keyword.get(opts, :camera, Teleport.Camera),
       peer_opts: Keyword.get(opts, :peer_opts, []),
       signal: nil,
       ice_servers: [],
       peer: nil,
       local_track: nil,
       remote_track: nil,
+      local_video_track: nil,
+      remote_video_track: nil,
       local_sdp: nil,
       remote_described: false,
       pending_candidates: [],
       channel_ref: nil,
       audio: nil,
+      # The MobWebrtc.Video decoding the other phone's video.
+      video: nil,
       status: if(role == :host, do: :creating, else: :connecting),
       role: nil,
       code: Keyword.get(opts, :code),
@@ -207,6 +249,13 @@ defmodule Teleport.Session do
       muted: false,
       peer_muted: false,
       audio_summary: nil,
+      camera: false,
+      facing: :front,
+      camera_access: :unknown,
+      remote_camera: false,
+      # What went to send_h264 since the camera started.
+      video_sent: %{frames: 0, keyframes: 0, bytes: 0},
+      video_summary: nil,
       notice: nil,
       error: nil,
       # A {step, %Task{}} while signaling is being set up.
@@ -318,8 +367,30 @@ defmodule Teleport.Session do
 
   def handle_cast({:muted, muted}, state) do
     if state.audio, do: :ok = state.audio_mod.set_muted(state.audio, muted)
-    tell(state, {:media, muted})
+    tell(state, {:media, muted, state.camera})
     {:noreply, notify(%{state | muted: muted})}
+  end
+
+  def handle_cast({:camera_access, result}, state),
+    do: {:noreply, notify(%{state | camera_access: result})}
+
+  def handle_cast({:camera, true}, state), do: {:noreply, state |> start_camera() |> notify()}
+
+  def handle_cast({:camera, false}, %{camera: true} = state),
+    do: {:noreply, state |> stop_camera() |> tell_media() |> notify()}
+
+  def handle_cast({:camera, false}, state), do: {:noreply, state}
+
+  def handle_cast(:flip_camera, state) do
+    facing = if state.facing == :front, do: :back, else: :front
+
+    case state.camera && state.camera_mod.set_video_facing(facing) do
+      {:error, reason} ->
+        {:noreply, notify(%{state | error: "Couldn't switch cameras (#{describe(reason)})"})}
+
+      _ok_or_off ->
+        {:noreply, notify(%{state | facing: facing})}
+    end
   end
 
   def handle_cast(:clear_notice, state), do: {:noreply, notify(%{state | notice: nil})}
@@ -359,21 +430,41 @@ defmodule Teleport.Session do
 
   def handle_info(:route, state), do: {:noreply, state}
 
-  def handle_info(:stats, %{audio: nil} = state), do: {:noreply, state}
-
   def handle_info(:stats, state) do
-    case state.audio_mod.stats(state.audio) do
-      %{} = stats ->
-        summary = audio_summary(stats)
+    updated = state |> put_audio_summary() |> put_video_summary()
 
-        if summary == state.audio_summary,
-          do: {:noreply, state},
-          else: {:noreply, notify(%{state | audio_summary: summary})}
+    if public(updated) == public(state),
+      do: {:noreply, updated},
+      else: {:noreply, notify(updated)}
+  end
 
-      {:error, reason} ->
-        Logger.warning("[teleport] audio stats unavailable: #{inspect(reason)}")
-        {:noreply, state}
-    end
+  def handle_info(
+        {:camera, :video_frame, %{bytes: bytes, timestamp_ms: timestamp} = frame},
+        %{camera: true, peer: peer} = state
+      )
+      when peer != nil do
+    MobWebrtc.send_h264(peer, state.local_video_track, bytes, timestamp)
+    %{frames: frames, keyframes: keyframes, bytes: sent} = state.video_sent
+
+    sent = %{
+      frames: frames + 1,
+      keyframes: keyframes + if(frame[:keyframe], do: 1, else: 0),
+      bytes: sent + byte_size(bytes)
+    }
+
+    {:noreply, %{state | video_sent: sent}}
+  end
+
+  def handle_info({:camera, :video_error, reason}, %{camera: true} = state) do
+    Logger.warning("[teleport] camera stopped: #{inspect(reason)}")
+    state = state |> stop_camera() |> tell_media()
+
+    state =
+      if reason == :permission_denied,
+        do: %{state | camera_access: :denied},
+        else: %{state | error: "The camera stopped (#{describe(reason)})"}
+
+    {:noreply, notify(state)}
   end
 
   def handle_info({:DOWN, ref, :process, pid, _reason}, state)
@@ -417,6 +508,12 @@ defmodule Teleport.Session do
   def handle_info({:EXIT, audio, reason}, %{audio: audio} = state) do
     Logger.warning("[teleport] audio stopped: #{inspect(reason)}")
     {:noreply, notify(%{state | audio: nil, error: "Audio stopped (#{describe(reason)})"})}
+  end
+
+  # It stops by itself, normally, when the peer it decodes from does.
+  def handle_info({:EXIT, video, reason}, %{video: video} = state) do
+    if reason != :normal, do: Logger.warning("[teleport] video stopped: #{inspect(reason)}")
+    {:noreply, %{state | video: nil}}
   end
 
   def handle_info(_message, state), do: {:noreply, state}
@@ -520,6 +617,7 @@ defmodule Teleport.Session do
 
     with {:ok, peer} <- start_peer(state),
          {:ok, track} <- MobWebrtc.add_track(peer, :audio),
+         {:ok, video_track} <- MobWebrtc.add_track(peer, :video),
          {:ok, ref} <- MobWebrtc.create_data_channel(peer, @channel),
          {:ok, offer} <- MobWebrtc.create_offer(peer),
          :ok <- MobWebrtc.set_local_description(peer, offer) do
@@ -529,6 +627,7 @@ defmodule Teleport.Session do
         state
         | peer: peer,
           local_track: track,
+          local_video_track: video_track,
           local_sdp: offer["sdp"],
           channel_ref: ref,
           channel: :connecting,
@@ -547,6 +646,7 @@ defmodule Teleport.Session do
     with {:ok, peer} <- start_peer(state),
          :ok <- MobWebrtc.set_remote_description(peer, offer),
          {:ok, track} <- MobWebrtc.add_track(peer, :audio),
+         {:ok, video_track} <- MobWebrtc.add_track(peer, :video),
          {:ok, answer} <- MobWebrtc.create_answer(peer),
          :ok <- MobWebrtc.set_local_description(peer, answer) do
       say(state, {:signal, Message.answer(answer)})
@@ -555,6 +655,7 @@ defmodule Teleport.Session do
         state
         | peer: peer,
           local_track: track,
+          local_video_track: video_track,
           local_sdp: answer["sdp"],
           remote_described: true,
           status: :negotiating,
@@ -580,7 +681,8 @@ defmodule Teleport.Session do
   end
 
   defp start_peer(state) do
-    opts = [owner: self(), ice_servers: state.ice_servers] ++ state.peer_opts
+    opts =
+      [owner: self(), ice_servers: state.ice_servers, video_codec: :h264] ++ state.peer_opts
 
     with {:ok, peer} <- MobWebrtc.start_peer(opts) do
       Process.monitor(peer)
@@ -615,7 +717,11 @@ defmodule Teleport.Session do
 
   defp peer_event({:connection_state, :connected}, state) do
     send(self(), :route)
-    %{state | status: :connected, error: nil} |> maybe_start_audio() |> notify()
+
+    %{state | status: :connected, error: nil}
+    |> maybe_start_audio()
+    |> maybe_start_video()
+    |> notify()
   end
 
   defp peer_event({:connection_state, :disconnected}, %{status: :connected} = state),
@@ -628,6 +734,16 @@ defmodule Teleport.Session do
 
   defp peer_event({:track, %{id: id, kind: :audio}}, state),
     do: %{state | remote_track: id} |> maybe_start_audio() |> notify()
+
+  defp peer_event({:track, %{id: id, kind: :video}}, state),
+    do: %{state | remote_video_track: id} |> maybe_start_video() |> notify()
+
+  # The other phone's decoder lost its place (it joined mid-stream, or a
+  # frame didn't arrive): the encoder's next frame is a keyframe.
+  defp peer_event({:keyframe_request, track}, %{local_video_track: track, camera: true} = state) do
+    state.camera_mod.request_keyframe()
+    state
+  end
 
   defp peer_event({:data_channel, %{ref: ref, label: @channel}}, state),
     do: notify(%{state | channel_ref: ref, channel: :connecting})
@@ -692,7 +808,12 @@ defmodule Teleport.Session do
   end
 
   defp wire_message({:call, action}, state), do: remote_call(action, state)
-  defp wire_message({:media, muted}, state), do: notify(%{state | peer_muted: muted})
+
+  # A camera only counts in a call: a message that raced the call's end
+  # doesn't leave their camera on.
+  defp wire_message({:media, muted, camera}, state),
+    do: notify(%{state | peer_muted: muted, remote_camera: camera and state.call == :active})
+
   defp wire_message(:bye, state), do: peer_left(state)
 
   defp tell(%{channel: :open, peer: peer, channel_ref: ref}, message) when peer != nil,
@@ -797,10 +918,22 @@ defmodule Teleport.Session do
   defp activate_call(state) do
     %{state | call: :active, call_started_at: System.os_time(:millisecond)}
     |> maybe_start_audio()
+    |> maybe_start_video()
   end
 
   defp end_call_state(state) do
-    %{stop_audio(state) | call: :idle, call_started_at: nil, muted: false, peer_muted: false}
+    state
+    |> stop_audio()
+    |> stop_camera()
+    |> stop_video()
+    |> Map.merge(%{
+      call: :idle,
+      call_started_at: nil,
+      muted: false,
+      peer_muted: false,
+      remote_camera: false,
+      video_summary: nil
+    })
   end
 
   # -- audio -------------------------------------------------------------------
@@ -855,6 +988,135 @@ defmodule Teleport.Session do
     }
   end
 
+  defp put_audio_summary(%{audio: nil} = state), do: state
+
+  defp put_audio_summary(state) do
+    case state.audio_mod.stats(state.audio) do
+      %{} = stats ->
+        %{state | audio_summary: audio_summary(stats)}
+
+      {:error, reason} ->
+        Logger.warning("[teleport] audio stats unavailable: #{inspect(reason)}")
+        state
+    end
+  end
+
+  # -- video -------------------------------------------------------------------
+
+  defp start_camera(
+         %{
+           call: :active,
+           status: :connected,
+           camera: false,
+           camera_access: :granted,
+           local_video_track: track
+         } = state
+       )
+       when track != nil do
+    case state.camera_mod.start_video_stream([facing: state.facing] ++ @video_stream) do
+      :ok ->
+        tell_media(%{state | camera: true, video_sent: %{frames: 0, keyframes: 0, bytes: 0}})
+
+      {:error, :permission_denied} ->
+        %{state | camera_access: :denied}
+
+      {:error, reason} ->
+        Logger.warning("[teleport] camera can't start: #{inspect(reason)}")
+        %{state | error: "The camera didn't start (#{describe(reason)})"}
+    end
+  end
+
+  defp start_camera(state) do
+    Logger.debug("[teleport] camera not started: call #{state.call}, #{state.camera_access}")
+    state
+  end
+
+  defp stop_camera(%{camera: false} = state), do: state
+
+  # No frame follows once the stop returns, `{:error, :stopping}` (an
+  # Android teardown over 5 s) included. What the stream sent before is
+  # still in the mailbox: it goes now, so a stream started next (another
+  # camera, after a flip) never sends the old one's frames, nor stops on
+  # its error.
+  defp stop_camera(state) do
+    case state.camera_mod.stop_video_stream() do
+      :ok ->
+        :ok
+
+      {:error, :stopping} ->
+        Logger.warning("[teleport] camera still stopping (teardown over 5 s); its frames ended")
+    end
+
+    drain_camera_messages()
+    %{state | camera: false}
+  end
+
+  defp drain_camera_messages do
+    receive do
+      {:camera, kind, _payload} when kind in [:video_frame, :video_error] ->
+        drain_camera_messages()
+    after
+      0 -> :ok
+    end
+  end
+
+  defp tell_media(state) do
+    tell(state, {:media, state.muted, state.camera})
+    state
+  end
+
+  defp maybe_start_video(
+         %{call: :active, status: :connected, video: nil, remote_video_track: track} = state
+       )
+       when track != nil do
+    case MobWebrtc.Video.start_link(peer: state.peer, track: track, view: @remote_view) do
+      {:ok, video} ->
+        %{state | video: video}
+
+      {:error, reason} ->
+        Logger.warning("[teleport] video can't start: #{inspect(reason)}")
+        %{state | error: "Their video didn't start (#{describe(reason)})"}
+    end
+  end
+
+  defp maybe_start_video(state), do: state
+
+  defp stop_video(%{video: nil} = state), do: state
+
+  defp stop_video(state) do
+    Process.unlink(state.video)
+    stop_process(state.video, &GenServer.stop/1)
+    %{state | video: nil}
+  end
+
+  defp put_video_summary(%{camera: false, video: nil} = state), do: state
+
+  # `sent` counts the frames handed to send_h264; `encoder` is the camera's
+  # own readback, `decoder` the VideoView's (frames in, decoded, dropped).
+  defp put_video_summary(state) do
+    decoder =
+      case state.video && decoder_stats(state.video) do
+        %{} = stats -> stats
+        _none -> nil
+      end
+
+    summary = %{
+      sent: state.video_sent,
+      encoder: if(state.camera, do: state.camera_mod.video_stats()),
+      decoder: decoder
+    }
+
+    %{state | video_summary: summary}
+  end
+
+  # The decoder stops by itself when its peer does; until its exit arrives
+  # here it can be gone already.
+  defp decoder_stats(video) do
+    MobWebrtc.Video.stats(video)
+  catch
+    :exit, _reason -> nil
+  end
+
   # -- teardown ----------------------------------------------------------------
 
   # Every way a connection ends or is replaced comes through here: its
@@ -869,6 +1131,8 @@ defmodule Teleport.Session do
       | peer: nil,
         local_track: nil,
         remote_track: nil,
+        local_video_track: nil,
+        remote_video_track: nil,
         local_sdp: nil,
         remote_described: false,
         pending_candidates: [],
@@ -918,13 +1182,21 @@ defmodule Teleport.Session do
     :mic,
     :muted,
     :peer_muted,
+    :camera,
+    :facing,
+    :camera_access,
+    :remote_camera,
     :notice,
     :error,
     :verified,
     :connection
   ]
 
-  defp public(state), do: state |> Map.take(@public) |> Map.put(:audio, state.audio_summary)
+  defp public(state) do
+    state
+    |> Map.take(@public)
+    |> Map.merge(%{audio: state.audio_summary, video: state.video_summary})
+  end
 
   defp describe(reason) when is_atom(reason),
     do: reason |> to_string() |> String.replace("_", " ")

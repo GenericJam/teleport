@@ -98,4 +98,19 @@ defmodule Teleport.AppTest do
       end
     end
   end
+
+  # The video call sizes its video from the screen once, at mount
+  # (Teleport.VideoScreen): no rotation or window resizing may follow.
+  describe "layout" do
+    test "iOS runs on iPhone only, in portrait" do
+      mob_dev = Config.Reader.read!("mob.exs")[:mob_dev]
+      assert mob_dev[:ios_target_devices] == [:iphone]
+      assert mob_dev[:ios_orientations] == :portrait
+    end
+
+    test "Android's activity is locked to portrait" do
+      manifest = File.read!("android/app/src/main/AndroidManifest.xml")
+      assert manifest =~ ~s(android:screenOrientation="portrait")
+    end
+  end
 end

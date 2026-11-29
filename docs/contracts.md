@@ -1,10 +1,10 @@
 # Teleport — shared contracts
 
-Teleport: a minimal 1:1 call app on Mob. Two-way voice and text, phones
-connected peer to peer (WebRTC via mob_webrtc / ex_webrtc on device).
+Teleport: a minimal 1:1 call app on Mob. Two-way voice, video and text,
+phones connected peer to peer (WebRTC via mob_webrtc / ex_webrtc on device).
 Coordination: a Cloudflare Worker + one Durable Object per call code; codes
 are shared via WhatsApp (Mob.Share) as a code plus a join link.
-Camera video is a later phase. Repo: ~/code/teleport (server/, app/).
+Repo: ~/code/teleport (server/, app/).
 Beads: `bd` in ~/code/teleport.
 
 ## 1. Signaling service (Cloudflare Worker, server/)
@@ -103,7 +103,7 @@ Data channels (text):
   | `msg` | `id` (uuid), `text` (≤ 4,000 chars), `ts` (unix ms) | Chat message |
   | `ack` | `id` | Message received → sender shows "Delivered" |
   | `call` | `action`: `start-voice` \| `accept` \| `decline` \| `end` | Voice call state |
-  | `media` | `muted?` | Remote mic state |
+  | `media` | `muted` (bool), `camera` (bool) | The sender's mic is muted / camera is on. Sent on every change of either. An app from before video sends no `camera`: read it as `false`. A `camera: true` outside an active call is ignored, and both reset to off when a call ends |
   | `bye` | — | Leaving; close cleanly |
 
 Two-way audio on one connection:
@@ -114,6 +114,27 @@ Two-way audio on one connection:
   and the connection is `:connected`:
   `MobWebrtc.Audio.start_link(peer: p, send_track: local, receive_track: remote, source: :mic)`
   (preset `:voice`: echo cancellation).
+
+Two-way video on the same connection (no renegotiation to turn it on):
+* Both peers start with `MobWebrtc.start_peer(video_codec: :h264, ...)`:
+  H264 packetization mode 1 only, what `send_h264/4` sends.
+* Host `add_track(peer, :video)` after its audio track, before the offer;
+  guest, after `set_remote_description(offer)`, `add_track(peer, :video)`
+  after its audio track (reuses the offered video transceiver: sendrecv).
+* Sending: in an active call, with the camera permission, the app starts
+  `MobCamera.start_video_stream(facing: :front, width: 480, height: 640,
+  fps: 24, bitrate: 800_000)` (portrait, H264 Constrained Baseline) and
+  sends each `{:camera, :video_frame, %{bytes: au, timestamp_ms: t}}` with
+  `MobWebrtc.send_h264(peer, video_track, au, t)`; a
+  `{:keyframe_request, video_track}` from the peer (RTCP PLI) calls
+  `MobCamera.request_keyframe/0`; flip is `MobCamera.set_video_facing/1`
+  (no restart). Camera off is `MobCamera.stop_video_stream/0` plus a
+  `media` message. Every end of a call stops the camera: hang-up, the peer
+  leaving, a failure, the app going to the background, leaving the session.
+* Receiving: while a call is active and the remote video track is known,
+  `MobWebrtc.Video.start_link(peer: p, track: remote, view: :remote_video)`
+  decodes into the `MobWebrtc.VideoView` with id `:remote_video` (it asks
+  for keyframes itself).
 
 ## 3. App (~/code/teleport/app), name "Teleport", bundle id com.genericjam.teleport
 
@@ -150,14 +171,25 @@ Our flow mapped onto the design's screens:
    disconnect** → bye + Home with a note.
 5. **Chat**: header with back (asks "End session?"), avatar initials, name
    (from `hello`), status ("Direct · encrypted" / "Relayed · encrypted" /
-   "Reconnecting…" / "Disconnected"), voice-call button (video button hidden
-   in v1). Bubbles per design, "Delivered" from `ack`. Composer without the
-   attach button. Peer-left banner + Re-pair.
+   "Reconnecting…" / "Disconnected"), voice-call button (video button hidden:
+   video starts from a call). Bubbles per design, "Delivered" from `ack`.
+   Composer without the attach button. Peer-left banner + Re-pair. During a
+   call, a "Return to call" bar under the header goes back to Video (a camera
+   on either side) or Voice.
 6. **Voice call** (Voice): starting a call sends `call start-voice`; the
    other side gets an in-app "{name} is calling — Join / Decline" sheet.
-   Mute, Speaker, End; mono timer; RTT pill from stats if available. The
-   Video button is hidden in v1. Microphone permission is asked at the
-   first call, not at pairing.
+   Mute, Speaker, Video, End; mono timer; RTT pill from stats if available.
+   Video (enabled once the call is active) opens Video with this phone's
+   camera on; the other phone's camera coming on opens Video too. Microphone
+   permission is asked at the first call, not at pairing; camera permission
+   when the camera is first turned on.
+   **Video call** (Video): remote video fills the screen (aspect-fill), top
+   bar (name, mono timer, route pill), self-view PiP top right 108 × 156
+   (`MobCamera.PreviewView`), bottom bar mic / camera / flip / chat (→ Chat,
+   the call carries on) / end; toggled-off mic or camera inverts to the light
+   background. Remote camera off: their avatar and name instead of video.
+   Camera permission refused: "Camera access is off" (icon, title, one
+   sentence, Open Settings; or continue without the camera).
 7. **Settings**: display name, keep chat history (off by default; local
    only), clear recent peers, about (honest privacy note adapted to this
    architecture).
@@ -166,5 +198,4 @@ Fonts: Space Grotesk, Inter, JetBrains Mono (SIL OFL), bundled. Icons:
 one 2 px stroke line set. Touch targets ≥ 44 pt; every icon-only button has
 an accessibility label. URL scheme `teleport`. Signaling client: WebSocket
 from the device BEAM (Mint.WebSocket over :ssl), ping every 10 s.
-Foreground only (no background audio / CallKit in this phase). Video is a
-later build.
+Foreground only (no background audio / CallKit in this phase).

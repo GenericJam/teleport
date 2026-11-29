@@ -1,8 +1,10 @@
 defmodule Teleport.ChatScreen do
   @moduledoc """
   Chat (the handoff's `Chat.dc.html`): the peer's name and connection
-  status, the voice call button (video comes in a later build), messages
-  with "Delivered" once the other phone acked them, and the composer.
+  status, the voice call button, messages with "Delivered" once the other
+  phone acked them, and the composer. During a call (left with Video's chat
+  button, or Back), a "Return to call" bar leads back to Video when a camera
+  is on, else to Voice.
 
   A call from the other side shows a "{name} is calling" sheet with Join /
   Decline. The microphone permission is asked at the first call (started or
@@ -21,6 +23,7 @@ defmodule Teleport.ChatScreen do
   alias Teleport.{
     Format,
     HomeScreen,
+    Icons,
     InviteScreen,
     Session,
     SessionView,
@@ -28,6 +31,7 @@ defmodule Teleport.ChatScreen do
     Style,
     UI,
     VerifyScreen,
+    VideoScreen,
     VoiceScreen
   }
 
@@ -58,6 +62,7 @@ defmodule Teleport.ChatScreen do
     <Column background={Style.bg()} fill_width={true} fill_height={true}>
       {header(assigns)}
       <Divider color={Style.control()} />
+      {return_bar(assigns)}
       <Scroll anchor="bottom" weight={1}>
         <Column fill_width={true} padding={16} gap={10}>
           <Box fill_width={true} align="center">
@@ -221,6 +226,41 @@ defmodule Teleport.ChatScreen do
 
   defp banner(_assigns), do: nil
 
+  defp return_bar(%{call: call} = assigns) when call in [:outgoing, :active] do
+    back = {self(), :return_to_call}
+    accent = Style.accent()
+    icon = if assigns.camera or assigns.remote_camera, do: :video, else: :phone
+
+    ~MOB"""
+    <Box
+      id={:return_to_call}
+      fill_width={true}
+      background={Style.accent_soft()}
+      padding_left={16}
+      padding_right={16}
+      padding_top={12}
+      padding_bottom={12}
+      on_tap={back}
+      on_press_out={UI.held()}
+      accessibility_label="Return to call"
+      accessibility_role="button"
+    >
+      <Row fill_width={true} gap={10} align={:center}>
+        {Icons.canvas(icon, 16, accent)}
+        <Text
+          text="Return to call"
+          font={:semibold}
+          text_size={14}
+          text_color={accent}
+          fill_width={false}
+        />
+      </Row>
+    </Box>
+    """
+  end
+
+  defp return_bar(_assigns), do: nil
+
   defp incoming_sheet(%{call: :incoming} = assigns) do
     accept = {self(), :accept}
     decline = {self(), :decline}
@@ -310,6 +350,11 @@ defmodule Teleport.ChatScreen do
   def handle_info({:tap, :repair}, socket) do
     Session.leave()
     {:noreply, Socket.reset_to(socket, InviteScreen, %{}, transition: :push)}
+  end
+
+  def handle_info({:tap, :return_to_call}, %{assigns: assigns} = socket) do
+    screen = if assigns.camera or assigns.remote_camera, do: VideoScreen, else: VoiceScreen
+    {:noreply, Socket.push_screen(socket, screen)}
   end
 
   def handle_info(_message, socket), do: {:noreply, socket}

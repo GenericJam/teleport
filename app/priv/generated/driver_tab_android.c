@@ -50,6 +50,7 @@ void *mob_webrtc_srtp_nif_init(void);
 void *mob_webrtc_audio_nif_nif_init(void);
 void *mob_webrtc_video_nif_nif_init(void);
 void *mob_audio_io_nif_nif_init(void);
+void *mob_camera_nif_nif_init(void);
 
 ErtsStaticNif erts_static_nif_tab[] = {
     {prim_tty_nif_init,     0, THE_NON_VALUE, NULL},
@@ -75,5 +76,6 @@ ErtsStaticNif erts_static_nif_tab[] = {
     {mob_webrtc_audio_nif_nif_init,0, THE_NON_VALUE, NULL},
     {mob_webrtc_video_nif_nif_init,0, THE_NON_VALUE, NULL},
     {mob_audio_io_nif_nif_init,0, THE_NON_VALUE, NULL},
+    {mob_camera_nif_nif_init,0, THE_NON_VALUE, NULL},
     {NULL,                  0, THE_NON_VALUE, NULL}
 };

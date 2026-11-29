@@ -8,6 +8,7 @@ defmodule Teleport.SessionTest do
 
   alias Teleport.{
     FakeAudio,
+    FakeCamera,
     FakeSignal,
     FingerprintEngine,
     SafetyWords,
@@ -209,7 +210,7 @@ defmodule Teleport.SessionTest do
       Session.set_muted(session, true)
       assert %{muted: true} = Session.snapshot(session)
       assert %{muted: true} = FakeAudio.state()
-      assert {:media, true} = List.last(sent_on_channel(session))
+      assert {:media, true, false} = List.last(sent_on_channel(session))
 
       Fake.emit(peer(session), {:data, channel(session), Wire.encode({:call, :end})})
       assert %{call: :idle, muted: false} = await(session, &(&1.call == :idle))
@@ -249,7 +250,7 @@ defmodule Teleport.SessionTest do
 
     test "the peer's media message shows their mute" do
       {session, _signal} = connected_host()
-      Fake.emit(peer(session), {:data, channel(session), Wire.encode({:media, true})})
+      Fake.emit(peer(session), {:data, channel(session), Wire.encode({:media, true, false})})
       assert %{peer_muted: true} = await(session, & &1.peer_muted)
     end
   end
@@ -341,39 +342,28 @@ defmodule Teleport.SessionTest do
   end
 
   describe "terminal paths" do
-    defp active_call do
-      {session, signal} = connected_host()
-      Fake.emit(peer(session), {:track, %{id: "remote-audio", kind: :audio}})
-      Session.set_mic(session, :granted)
-      Session.start_call(session)
-      from_peer(session, {:call, :accept})
-      await(session, &(&1.call == :active))
-      assert FakeAudio.state()
-      {session, signal}
-    end
-
     test "the data channel closing ends the call" do
-      {session, _signal} = active_call()
+      {session, _signal, video} = active_call()
       Fake.emit(peer(session), {:data_channel_state, channel(session), :closed})
 
-      assert %{call: :idle, channel: :closed, notice: "Call ended" <> _} =
+      assert %{call: :idle, channel: :closed, notice: "Call ended" <> _, camera: false} =
                await(session, &(&1.call == :idle))
 
-      assert FakeAudio.state() == nil
+      assert_media_stopped(video)
     end
 
     test "a failed connection ends the call and the session" do
-      {session, _signal} = active_call()
+      {session, _signal, video} = active_call()
       Fake.emit(peer(session), {:connection_state, :failed})
 
-      assert %{status: :failed, call: :idle, call_started_at: nil, verified: false} =
+      assert %{status: :failed, call: :idle, call_started_at: nil, verified: false, camera: false} =
                await(session, &(&1.status == :failed))
 
-      assert FakeAudio.state() == nil
+      assert_media_stopped(video)
     end
 
     test "the peer process dying ends the call through the same path" do
-      {session, _signal} = active_call()
+      {session, _signal, video} = active_call()
       Process.exit(peer(session), :kill)
 
       assert %{
@@ -381,24 +371,254 @@ defmodule Teleport.SessionTest do
                call: :idle,
                verified: false,
                channel: :closed,
-               safety_words: nil
+               safety_words: nil,
+               camera: false,
+               remote_camera: false
              } = await(session, &(&1.status == :failed))
 
-      assert FakeAudio.state() == nil
+      assert_media_stopped(video)
     end
 
     test "going to the background ends the call (foreground only)" do
-      {session, _signal} = active_call()
+      {session, _signal, video} = active_call()
       send(session, {:mob_device, :did_enter_background})
-      assert %{call: :idle, status: :connected} = await(session, &(&1.call == :idle))
+
+      assert %{call: :idle, status: :connected, camera: false} =
+               await(session, &(&1.call == :idle))
+
       assert {:call, :end} = List.last(sent_on_channel(session))
-      assert FakeAudio.state() == nil
+      assert_media_stopped(video)
+    end
+
+    test "the peer leaving ends the call" do
+      {session, _signal, video} = active_call()
+      from_peer(session, :bye)
+
+      assert %{status: :peer_left, call: :idle, camera: false, remote_camera: false} =
+               await(session, &(&1.status == :peer_left))
+
+      assert_media_stopped(video)
+    end
+
+    test "leaving ends the call" do
+      {session, _signal, video} = active_call()
+      ref = Process.monitor(session)
+      Session.leave(session)
+      assert_receive {:DOWN, ^ref, :process, ^session, :normal}
+      assert_media_stopped(video)
     end
 
     test "subscribes to the app's lifecycle, which ends a call in the background" do
       {session, _signal, _code} = start(:host, device: RecordingDevice)
       assert_receive {:device_subscribed, ^session, [:app]}
     end
+  end
+
+  describe "video" do
+    test "the host offers an H264 video track with the audio" do
+      {session, signal, _code} = start(:host)
+      FakeSignal.push(signal, {:welcome, :host, false, @stun})
+      FakeSignal.push(signal, :peer_joined)
+
+      assert_receive {:fake_signal, ^signal,
+                      {:sent, {:signal, %{"kind" => "offer", "description" => offer}}}}
+
+      assert offer["sdp"] =~ "m=audio"
+      assert offer["sdp"] =~ "m=video"
+      assert FingerprintEngine.engine_opts(peer(session))[:video_codec] == :h264
+    end
+
+    test "the guest answers with its own video track, H264 too" do
+      {session, signal, _code} = start(:guest, code: "K7Q2MX")
+      FakeSignal.push(signal, {:welcome, :guest, true, @stun})
+      FakeSignal.push(signal, {:signal, %{"kind" => "offer", "description" => @offer}})
+
+      assert_receive {:fake_signal, ^signal,
+                      {:sent, {:signal, %{"kind" => "answer", "description" => answer}}}}
+
+      assert answer["sdp"] =~ "m=video"
+      assert :sys.get_state(session).local_video_track
+      assert FingerprintEngine.engine_opts(peer(session))[:video_codec] == :h264
+    end
+
+    test "the camera on streams each frame as H264 on the video track, and off stops it" do
+      {session, _signal, _video} = active_call(false)
+      Session.set_camera(session, true)
+      assert %{camera: true, facing: :front} = Session.snapshot(session)
+
+      assert %{opts: opts} = FakeCamera.state()
+      assert opts == [facing: :front, width: 480, height: 640, fps: 24, bitrate: 800_000]
+      assert {:media, false, true} = List.last(sent_on_channel(session))
+
+      # An IDR with its SPS and PPS, as the encoder delivers it.
+      frame = <<0, 0, 0, 1, 0x67, 1, 2, 0, 0, 0, 1, 0x68, 3, 0, 0, 0, 1, 0x65, 4, 5, 6>>
+      FakeCamera.frame(frame, true, 1_000)
+      track = :sys.get_state(session).local_video_track
+      stats = MobWebrtc.get_stats(peer(session))
+      assert [_ | _] = packets = stats.recent_rtp[track]
+      assert Enum.all?(packets, &(&1.timestamp == 90_000))
+      assert List.last(packets).marker
+
+      send(session, :stats)
+
+      assert %{video: %{sent: %{frames: 1, keyframes: 1, bytes: 21}, encoder: %{running: true}}} =
+               Session.snapshot(session)
+
+      Session.set_camera(session, false)
+      assert %{camera: false} = Session.snapshot(session)
+      assert FakeCamera.state() == nil
+      assert {:media, false, false} = List.last(sent_on_channel(session))
+
+      # A frame already on its way when the camera stopped isn't sent.
+      send(session, {:camera, :video_frame, %{bytes: frame, keyframe: true, timestamp_ms: 1_040}})
+      assert MobWebrtc.get_stats(peer(session)).rtp_sent[track] == length(packets)
+    end
+
+    test "the camera waits for its permission and an active call" do
+      {session, _signal} = connected_host()
+      Session.set_camera_access(session, :granted)
+      Session.set_camera(session, true)
+      assert %{camera: false} = Session.snapshot(session)
+      assert FakeCamera.state() == nil
+
+      {session, _signal, _video} = active_call(false)
+      Session.set_camera_access(session, :denied)
+      Session.set_camera(session, true)
+      assert %{camera: false, camera_access: :denied} = Session.snapshot(session)
+      assert FakeCamera.state() == nil
+    end
+
+    test "a keyframe request from the other phone asks the encoder for one" do
+      {session, _signal, _video} = active_call()
+      %{local_video_track: video_track, local_track: audio_track} = :sys.get_state(session)
+      Fake.emit(peer(session), {:keyframe_request, audio_track})
+      Fake.emit(peer(session), {:keyframe_request, video_track})
+      # The peer forwards the events, then the session handles them.
+      :sys.get_state(peer(session))
+      :sys.get_state(session)
+      assert %{keyframe_requests: 1} = FakeCamera.state()
+    end
+
+    test "flip switches the running stream's camera, or the next one's" do
+      {session, _signal, _video} = active_call()
+      Session.flip_camera(session)
+      assert %{facing: :back} = Session.snapshot(session)
+      assert %{facing: :back} = FakeCamera.state()
+
+      Session.set_camera(session, false)
+      Session.flip_camera(session)
+      Session.set_camera(session, true)
+      assert %{facing: :front} = Session.snapshot(session)
+      assert %{opts: [facing: :front] ++ _} = FakeCamera.state()
+    end
+
+    test "a camera error turns the camera off and tells the other phone" do
+      {session, _signal, _video} = active_call()
+      send(session, {:camera, :video_error, :permission_denied})
+
+      assert %{camera: false, camera_access: :denied} =
+               await(session, &(&1.camera_access == :denied))
+
+      assert FakeCamera.state() == nil
+      assert {:media, false, false} = List.last(sent_on_channel(session))
+    end
+
+    test "a camera still stopping (Android, over 5 s) counts as off" do
+      {session, _signal, _video} = active_call()
+      FakeCamera.stop_with({:error, :stopping})
+      Session.set_camera(session, false)
+      assert %{camera: false, call: :active} = Session.snapshot(session)
+      assert {:media, false, false} = List.last(sent_on_channel(session))
+
+      Session.set_camera(session, true)
+      assert %{camera: true} = Session.snapshot(session)
+      FakeCamera.stop_with({:error, :stopping})
+      from_peer(session, {:call, :end})
+      assert %{call: :idle, camera: false} = await(session, &(&1.call == :idle))
+      assert FakeCamera.state() == nil
+    end
+
+    test "what a stopped stream sent never goes out with the next one" do
+      {session, _signal, _video} = active_call()
+      track = :sys.get_state(session).local_video_track
+
+      # Off, flip and on queued; behind them, a frame and an error the old
+      # stream sent before its stop.
+      :sys.suspend(session)
+      Session.set_camera(session, false)
+      Session.flip_camera(session)
+      Session.set_camera(session, true)
+      FakeCamera.frame(<<0, 0, 0, 1, 0x65, 1, 2>>, true, 1_000)
+      send(session, {:camera, :video_error, {:encoder, :old_stream}})
+      :sys.resume(session)
+
+      assert %{camera: true, facing: :back, error: nil} = Session.snapshot(session)
+      assert %{facing: :back} = FakeCamera.state()
+      assert MobWebrtc.get_stats(peer(session)).rtp_sent[track] == nil
+    end
+
+    test "their media message shows their camera, only during a call" do
+      {session, _signal} = connected_host()
+      from_peer(session, {:media, false, true})
+      Process.sleep(20)
+      assert %{remote_camera: false} = Session.snapshot(session)
+
+      {session, _signal, _video} = active_call(false)
+      from_peer(session, {:media, false, true})
+      assert %{remote_camera: true} = await(session, & &1.remote_camera)
+
+      from_peer(session, {:call, :end})
+      assert %{call: :idle, remote_camera: false} = await(session, &(&1.call == :idle))
+    end
+
+    test "their video is decoded while a call is active" do
+      {session, _signal} = connected_host()
+      Fake.emit(peer(session), {:track, %{id: "remote-video", kind: :video}})
+      Session.snapshot(session)
+      assert :sys.get_state(session).video == nil
+
+      Session.set_mic(session, :granted)
+      Session.start_call(session)
+      from_peer(session, {:call, :accept})
+      await(session, &(&1.call == :active))
+      video = :sys.get_state(session).video
+      assert %{track: "remote-video", view_id: "remote_video"} = :sys.get_state(video)
+      assert Session.remote_view() == :remote_video
+
+      Session.end_call(session)
+      Session.snapshot(session)
+      refute Process.alive?(video)
+    end
+  end
+
+  # An active call with both phones' video tracks known and, unless
+  # `camera` is false, this phone's camera on; its MobWebrtc.Video.
+  defp active_call(camera \\ true) do
+    {session, signal} = connected_host()
+    Fake.emit(peer(session), {:track, %{id: "remote-audio", kind: :audio}})
+    Fake.emit(peer(session), {:track, %{id: "remote-video", kind: :video}})
+    Session.set_mic(session, :granted)
+    Session.set_camera_access(session, :granted)
+    Session.start_call(session)
+    from_peer(session, {:call, :accept})
+    await(session, &(&1.call == :active))
+    assert FakeAudio.state()
+    video = :sys.get_state(session).video
+    assert is_pid(video)
+
+    if camera do
+      Session.set_camera(session, true)
+      assert %{camera: true} = Session.snapshot(session)
+      assert FakeCamera.state()
+    end
+
+    {session, signal, video}
+  end
+
+  defp assert_media_stopped(video) do
+    assert FakeAudio.state() == nil
+    assert FakeCamera.state() == nil
+    refute Process.alive?(video)
   end
 
   describe "setup" do

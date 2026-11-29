@@ -1,11 +1,12 @@
 # Teleport
 
 A minimal 1:1 calling app: two phones pair with a 6-character code or an
-invite link, check four safety words, then message and talk. Built with
-[Mob](https://hexdocs.pm/mob), which runs Elixir on the phone, and
-[mob_webrtc](https://github.com/GenericJam/mob_webrtc).
+invite link, check four safety words, then message, talk and video call.
+Built with [Mob](https://hexdocs.pm/mob), which runs Elixir on the phone,
+[mob_webrtc](https://github.com/GenericJam/mob_webrtc) and
+[mob_camera](https://github.com/GenericJam/mob_camera).
 
-It is a trial build. Video is planned, not built.
+It is a trial build, iPhone and Android phones in portrait.
 
 ## Install
 
@@ -30,8 +31,9 @@ It is a trial build. Video is planned, not built.
   DTLS certificate fingerprints. If the words match on both screens, nobody
   is in the middle. The words stay the same for the same two phones.
 - **Messages and calls.** Messages travel over a WebRTC data channel with
-  delivery receipts; calls are Opus audio. Chat history is off by default
-  and, when turned on, stays on the phone.
+  delivery receipts; calls are Opus audio, and either side can turn on its
+  camera (H264 from the phone's hardware encoder, front or back). Chat
+  history is off by default and, when turned on, stays on the phone.
 
 ## Repository
 

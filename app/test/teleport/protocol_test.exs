@@ -136,7 +136,8 @@ defmodule Teleport.ProtocolTest do
             {:call, :accept},
             {:call, :decline},
             {:call, :end},
-            {:media, true},
+            {:media, true, false},
+            {:media, false, true},
             :bye
           ],
           do: assert(Wire.decode(Wire.encode(message)) == {:ok, message})
@@ -154,6 +155,17 @@ defmodule Teleport.ProtocolTest do
                "text" => "t",
                "ts" => 1
              }
+
+      assert JSON.decode!(Wire.encode({:media, false, true})) == %{
+               "type" => "media",
+               "muted" => false,
+               "camera" => true
+             }
+    end
+
+    test "media from an app before video has no camera" do
+      assert Wire.decode(~s({"type":"media","muted":true})) == {:ok, {:media, true, false}}
+      assert {:error, _} = Wire.decode(~s({"type":"media","muted":true,"camera":"on"}))
     end
 
     test "ignore unknown types, reject broken known ones, cap text" do

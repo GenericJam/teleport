@@ -17,14 +17,15 @@ config :mob_dev,
   elixir_lib: System.get_env("MOB_ELIXIR_LIB", :code.lib_dir(:elixir) |> to_string() |> Path.dirname()),
 
   # iOS devices and orientations, stamped into the built app's Info.plist
-  # (they override ios/Info.plist). ios_target_devices: [:iphone, :ipad] runs
-  # full-screen on iPad, resizes and joins Split View; [:iphone] runs iPad in
-  # iPhone compatibility mode. An App Store app that has shipped iPad support
-  # can't drop it in an update. ios_orientations (:all, :portrait or
-  # :landscape) applies to iPhone; iPad always declares all four, since
-  # iPadOS 26 rotates resizable apps freely.
-  ios_target_devices: [:iphone, :ipad],
-  ios_orientations: :all,
+  # (they override ios/Info.plist). Teleport is designed for portrait phone
+  # screens, and the video call sizes its video from the screen once: iPhone
+  # only, portrait. An iPad runs it in iPhone compatibility mode (a fixed
+  # phone-sized window, no Split View). [:iphone, :ipad] would run it
+  # full-screen on iPad, resizable and in all four orientations (iPad always
+  # declares them). An App Store app that has shipped iPad support can't
+  # drop it in an update; Teleport has only been on TestFlight.
+  ios_target_devices: [:iphone],
+  ios_orientations: :portrait,
 
   # Open the app from <scheme>://... links: each arrives in Elixir as
   # {:link, %{url: url, source: :launch | :running}} (see Mob.Link). Takes a
@@ -60,7 +61,7 @@ config :mob_dev,
 # its native code, permissions, and any demo screens at build time. Drop a name
 # here to deactivate a plugin without removing the dep; remove both to drop it
 # entirely (the native build shrinks and a clean rebuild prunes its artifacts).
-config :mob, :plugins, [:mob_webrtc, :mob_audio_io]
+config :mob, :plugins, [:mob_webrtc, :mob_audio_io, :mob_camera]
 
 # Trust gate for the first-party plugins. Each is signed in CI with the shared
 # mob release key; this is that key's public fingerprint. The build refuses an

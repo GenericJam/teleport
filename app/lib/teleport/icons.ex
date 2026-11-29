@@ -461,6 +461,10 @@ defmodule Teleport.Icons do
     phone_end: {:rotate, 135, :phone},
     video:
       {24, ~S|<path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/>|},
+    flip_camera:
+      {24,
+       ~S|<path d="M20 7h-3l-2-3H9L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2z"/><path d="M9 13a3 3 0 0 1 5.2-2M15 13a3 3 0 0 1-5.2 2M14 9v2h-2M10 17v-2h2"/>|},
+    chat: {24, ~S|<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>|},
     send: {24, ~S|<path d="M12 19V5M5 12l7-7 7 7"/>|},
     mic:
       {24,

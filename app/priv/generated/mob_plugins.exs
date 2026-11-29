@@ -8,10 +8,16 @@
   default_style: nil,
   lifecycle: [],
   nifs: [:mob_webrtc_dtls, :mob_webrtc_srtp, :mob_webrtc_video_nif,
-   :mob_webrtc_audio_nif, :mob_audio_io_nif],
+   :mob_webrtc_audio_nif, :mob_audio_io_nif, :mob_camera_nif],
   notification_handlers: [],
-  plugins: [:mob_webrtc, :mob_audio_io],
-  screens: [],
+  plugins: [:mob_webrtc, :mob_audio_io, :mob_camera],
+  screens: [
+    %{
+      default_route: "/mob_camera/demo",
+      module: MobCamera.DemoScreen,
+      plugin: :mob_camera
+    }
+  ],
   settings: [],
   styles: []
 }

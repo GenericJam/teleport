@@ -71,6 +71,9 @@
         </intent>
     </queries>
 
+    <!-- mob:plugin-permissions BEGIN (managed — regenerated each build; do not edit) -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <!-- mob:plugin-permissions END -->
     <application
         android:label="Teleport"
         android:icon="@mipmap/ic_launcher"
@@ -89,9 +92,14 @@
              the app is reopened from its launcher icon. mob_dev refuses to
              build url_schemes without it, and injects the deep-link
              intent-filter itself, so none is declared here. -->
+        <!-- screenOrientation: the screens are designed for a portrait phone,
+             and the video call sizes its video from the screen once (as iOS:
+             mob.exs ios_orientations). From targetSdk 36, Android 16 ignores
+             it on screens 600 dp and wider. -->
         <activity android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTask"
+            android:screenOrientation="portrait"
             android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|fontScale|density">
             <intent-filter>

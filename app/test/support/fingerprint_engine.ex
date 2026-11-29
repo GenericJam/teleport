@@ -22,7 +22,19 @@ defmodule Teleport.FingerprintEngine do
   end
 
   @impl true
-  defdelegate start_link(opts), to: Fake
+  # Runs in the MobWebrtc.Peer, which keeps the options in its dictionary
+  # (`engine_opts/1`): the fake has no codecs to pin.
+  def start_link(opts) do
+    Process.put(:engine_opts, opts)
+    Fake.start_link(opts)
+  end
+
+  @doc "The options `MobWebrtc.start_peer/1` gave the engine of `peer`."
+  def engine_opts(peer) do
+    {:dictionary, dictionary} = Process.info(peer, :dictionary)
+    Keyword.fetch!(dictionary, :engine_opts)
+  end
+
   @impl true
   defdelegate add_track(pc, kind), to: Fake
   @impl true

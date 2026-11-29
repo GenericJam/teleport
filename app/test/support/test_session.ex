@@ -8,7 +8,7 @@ defmodule Teleport.TestSession do
   import ExUnit.Assertions
 
   alias MobWebrtc.Engine.Fake
-  alias Teleport.{FakeAudio, FakeSignal, FingerprintEngine, Session, Wire}
+  alias Teleport.{FakeAudio, FakeCamera, FakeSignal, FingerprintEngine, Session, Wire}
 
   @remote_fp "sha-256 " <> Enum.map_join(1..32, ":", fn _ -> "AB" end)
 
@@ -30,6 +30,7 @@ defmodule Teleport.TestSession do
       signal: FakeSignal,
       signal_url: FakeSignal.url(self()),
       audio: FakeAudio,
+      camera: FakeCamera,
       peer_opts: [engine: FingerprintEngine],
       name_as: nil,
       device: nil

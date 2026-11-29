@@ -30,7 +30,9 @@ defmodule Teleport.MixProject do
       # mix mob.icon --source (resizes icon_source.png, made from icon.svg).
       {:image, "~> 0.54", only: :dev, runtime: false},
       {:ecto_sqlite3, "~> 0.18"},
-      {:mob_webrtc, "~> 0.1.0"},
+      {:mob_webrtc, "~> 0.1.1"},
+      # The camera, its H264 encoder and the self-view (MobCamera.PreviewView) for video calls.
+      {:mob_camera, "~> 0.2.0"},
       {:mint_web_socket, "~> 1.0"},
       # Its CA bundle is compiled into Teleport.Certs: the device has no system bundle OTP reads.
       {:castore, "~> 1.0"},

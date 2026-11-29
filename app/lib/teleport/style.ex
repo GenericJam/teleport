@@ -15,6 +15,7 @@ defmodule Teleport.Style do
   def bg_raised, do: 0xFF0E1319
   def surface, do: 0xFF151B23
   def surface_2, do: 0xFF1D2530
+  def video_bg, do: 0xFF1A2029
   def control, do: 0xFF273140
   def text, do: 0xFFE8EDF2
   def muted, do: 0xFF93A1B0
