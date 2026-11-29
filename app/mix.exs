@@ -30,7 +30,7 @@ defmodule Teleport.MixProject do
       # mix mob.icon --source (resizes icon_source.png, made from icon.svg).
       {:image, "~> 0.54", only: :dev, runtime: false},
       {:ecto_sqlite3, "~> 0.18"},
-      {:mob_webrtc, "~> 0.1.1"},
+      {:mob_webrtc, "~> 0.1.2"},
       # Fork until elixir-webrtc/ex_ice merges the fix: TURN packets go to the
       # relay candidate of the server that sent them (two UDP TURN servers on
       # one socket crashed ExTURN.Client with FunctionClauseError).
