@@ -52,6 +52,13 @@ defmodule Teleport.ScreensTest do
       refute text(scroll) =~ "Footer"
       assert text(footer) == "Footer"
       assert stray_children(page) == []
+
+      # The top padding is outside the Scroll (a ScrollView that meets the
+      # status bar draws under it), and a margin parts its edge from the footer.
+      assert %{props: %{padding_top: 16}} = page
+      assert %{children: [content]} = scroll
+      refute Map.has_key?(content.props, :padding_top)
+      assert %{props: %{padding_top: 12}} = footer
     end
 
     test "without a footer everything scrolls; inside a Scroll nothing more does" do
