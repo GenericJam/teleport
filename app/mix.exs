@@ -31,6 +31,10 @@ defmodule Teleport.MixProject do
       {:image, "~> 0.54", only: :dev, runtime: false},
       {:ecto_sqlite3, "~> 0.18"},
       {:mob_webrtc, "~> 0.1.1"},
+      # Fork until elixir-webrtc/ex_ice merges the fix: TURN packets go to the
+      # relay candidate of the server that sent them (two UDP TURN servers on
+      # one socket crashed ExTURN.Client with FunctionClauseError).
+      {:ex_ice, github: "GenericJam/ex_ice", branch: "fix-turn-relay-routing", override: true},
       # The camera, its H264 encoder and the self-view (MobCamera.PreviewView) for video calls.
       {:mob_camera, "~> 0.2.0"},
       {:mint_web_socket, "~> 1.0"},
