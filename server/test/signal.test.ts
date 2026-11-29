@@ -398,6 +398,39 @@ describe("GET /rooms/<code>/ws", () => {
 		expect(await host.next()).toEqual({ type: "welcome", role: "host", peer_present: false, ice_servers: STUN_ONLY });
 	});
 
+	it("hands out one UDP TURN URL per host (ex_ice misroutes a second one on the same socket)", async () => {
+		const cloudflare = [
+			{ urls: ["stun:stun.cloudflare.com:3478", "stun:stun.cloudflare.com:443"] },
+			{
+				urls: [
+					"turn:turn.cloudflare.com:3478?transport=udp",
+					"turn:turn.cloudflare.com:3478?transport=tcp",
+					"turns:turn.cloudflare.com:5349?transport=tcp",
+					"turn:turn.cloudflare.com:443?transport=udp",
+					"turn:turn.cloudflare.com:80?transport=tcp",
+					"turns:turn.cloudflare.com:443?transport=tcp",
+				],
+				username: "turn-user",
+				credential: "turn-pass",
+			},
+		];
+		turnFetch.mockImplementation(async () => Response.json({ iceServers: cloudflare }));
+		const code = await createRoom();
+		const host = await connect(code);
+		const welcome = (await host.next()) as unknown as { ice_servers: { urls: string[] }[] };
+		expect(welcome.ice_servers[0]).toEqual(cloudflare[0]);
+		expect(welcome.ice_servers[1]).toEqual({
+			...cloudflare[1],
+			urls: [
+				"turn:turn.cloudflare.com:3478?transport=udp",
+				"turn:turn.cloudflare.com:3478?transport=tcp",
+				"turns:turn.cloudflare.com:5349?transport=tcp",
+				"turn:turn.cloudflare.com:80?transport=tcp",
+				"turns:turn.cloudflare.com:443?transport=tcp",
+			],
+		});
+	});
+
 	it("expires the room after its alarm fires", async () => {
 		const code = await createRoom();
 		const host = await connect(code);

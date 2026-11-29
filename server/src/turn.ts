@@ -65,5 +65,38 @@ export async function iceServers(env: Env): Promise<IceServer[]> {
 		console.error({ msg: "[teleport] TURN response has no usable iceServers; sending STUN fallback" });
 		return STUN_FALLBACK;
 	}
-	return parsed.data.iceServers;
+	return oneUdpTurnPerHost(parsed.data.iceServers);
+}
+
+/**
+ * Keeps the first UDP TURN URL for each host and drops the rest (Cloudflare
+ * lists :3478 and :443). ex_ice, under the phones' WebRTC stack, gives every
+ * UDP TURN server its own allocation on the same socket but hands each TURN
+ * packet to the first relay candidate on that socket, so a packet from the
+ * second server reaches the first server's client and crashes it
+ * (ExTURN.Client FunctionClauseError) and the peer connection with it.
+ */
+export function oneUdpTurnPerHost(servers: IceServer[]): IceServer[] {
+	const seen = new Set<string>();
+	const keep = (url: string) => {
+		const host = udpTurnHost(url);
+		if (host === null) return true;
+		if (seen.has(host)) return false;
+		seen.add(host);
+		return true;
+	};
+
+	return servers.flatMap((server) => {
+		if (typeof server.urls === "string") return keep(server.urls) ? [server] : [];
+		const urls = server.urls.filter(keep);
+		return urls.length > 0 ? [{ ...server, urls }] : [];
+	});
+}
+
+function udpTurnHost(url: string): string | null {
+	const match = /^turn:(\[[^\]]+\]|[^:?]+)(?::\d+)?(?:\?transport=(\w+))?$/i.exec(url);
+	const host = match?.[1];
+	if (host === undefined) return null;
+	const transport = (match?.[2] ?? "udp").toLowerCase();
+	return transport === "udp" ? host.toLowerCase() : null;
 }
