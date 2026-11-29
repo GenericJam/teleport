@@ -93,10 +93,10 @@ export function oneUdpTurnPerHost(servers: IceServer[]): IceServer[] {
 	});
 }
 
+// Only what ex_turn allocates on: ExSTUN.URI parses `turn:host[:port]?transport=udp`
+// exactly (lowercase, no other query); anything else it skips, so it must not
+// take the host's place.
 function udpTurnHost(url: string): string | null {
-	const match = /^turn:(\[[^\]]+\]|[^:?]+)(?::\d+)?(?:\?transport=(\w+))?$/i.exec(url);
-	const host = match?.[1];
-	if (host === undefined) return null;
-	const transport = (match?.[2] ?? "udp").toLowerCase();
-	return transport === "udp" ? host.toLowerCase() : null;
+	const match = /^turn:([^:?[\]]+)(?::\d+)?\?transport=udp$/.exec(url);
+	return match?.[1]?.toLowerCase() ?? null;
 }
