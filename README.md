@@ -13,6 +13,9 @@ It is a trial build. Video is planned, not built.
   [latest release](https://github.com/GenericJam/teleport/releases/latest)
   and open it on the phone (allow installs from your browser or file app when
   Android asks).
+- **iPhone:** join the beta on TestFlight:
+  https://testflight.apple.com/join/3njhswzx (install Apple's TestFlight app
+  when asked).
 
 ## How it works
 

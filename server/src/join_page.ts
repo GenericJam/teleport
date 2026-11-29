@@ -75,7 +75,7 @@ export function joinPage(code: string): string {
     <strong>Nothing happened?</strong> Teleport isn't on this phone yet. It's in
     testing. On Android, install the
     <a href="https://github.com/GenericJam/teleport/releases/latest/download/teleport.apk">Teleport APK</a>;
-    on iPhone, ask whoever invited you for the TestFlight invite. Then come back
+    on iPhone, join the <a href="https://testflight.apple.com/join/3njhswzx">TestFlight beta</a>. Then come back
     and tap Open in Teleport, or enter the code in the app.
   </p>
 </main>
