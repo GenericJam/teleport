@@ -15,6 +15,7 @@ defmodule Teleport.ScreensTest do
     Settings,
     SettingsScreen,
     Style,
+    UI,
     VerifyScreen,
     VideoScreen,
     VoiceScreen
@@ -29,6 +30,53 @@ defmodule Teleport.ScreensTest do
     {session, signal} = connected_host([name_as: Teleport.Session] ++ opts)
     assert Session.whereis() == session
     {session, signal}
+  end
+
+  defp assert_scrolls(view, body, footer) do
+    assert_renderable(view)
+    scroll = find(view, :scroll)
+    assert scroll, "#{inspect(view.module)} doesn't scroll"
+    assert text(scroll) =~ body
+    refute text(scroll) =~ footer
+    assert text(view) =~ footer
+  end
+
+  # A body taller than the screen (an iPhone SE's 667 points) scrolls under
+  # the status bar; the footer stays below it, outside the scroll.
+  describe "Pages" do
+    test "the body scrolls, the footer after push_down stays out of it" do
+      page = UI.page([UI.title_text("Body", 20), UI.push_down(), UI.body("Footer")])
+      assert %{type: :column, children: [scroll, footer]} = page
+      assert %{type: :scroll, props: %{weight: 1}} = scroll
+      assert text(scroll) =~ "Body"
+      refute text(scroll) =~ "Footer"
+      assert text(footer) == "Footer"
+      assert stray_children(page) == []
+    end
+
+    test "without a footer everything scrolls; inside a Scroll nothing more does" do
+      assert %{children: [%{type: :scroll} = scroll]} = UI.page([UI.body("Only")])
+      assert text(scroll) == "Only"
+
+      flat = UI.page([UI.body("Body"), UI.push_down(), UI.body("Footer")], fill_height: false)
+      refute find(flat, :scroll)
+      assert text(flat) == "Body Footer"
+      assert stray_children(flat) == []
+    end
+
+    test "every page scrolls its body, the footer below it" do
+      Settings.remember_peer("Sam")
+      assert_scrolls(mount_screen(HomeScreen), "Create invite", "No account")
+      assert_scrolls(mount_screen(JoinScreen), "Paste from clipboard", "Join")
+
+      session = active_call()
+      assert_scrolls(mount_screen(VerifyScreen), "DTLS-SRTP", "The words match")
+      assert_scrolls(mount_screen(VoiceScreen), "Maya R.", "Speaker")
+
+      view = mount_screen(VideoScreen) |> render_info({:permission, :camera, :denied})
+      assert_scrolls(view, "Camera access is off", "Open Settings")
+      Session.end_call(session)
+    end
   end
 
   describe "Home" do

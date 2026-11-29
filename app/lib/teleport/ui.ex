@@ -22,56 +22,92 @@ defmodule Teleport.UI do
 
   @doc """
   A screen's page: the app background, 24 a side, `children` (nils dropped)
-  `gap` apart. A `push_down/0` among the children pins what follows it to
-  the bottom. Options: `top` (padding, default 16), `bottom` (24), `gap`
-  (20), `side` (24), `fill_height` (true; false inside a `Scroll`), `align`.
+  `gap` apart. A `push_down/0` among the children pins what follows it (the
+  footer) to the bottom. Options: `top` (padding, default 16), `bottom`
+  (24), `gap` (20), `side` (24), `fill_height` (true; false inside a
+  `Scroll`), `align`.
+
+  The body scrolls (a `Scroll` with id `:page`, for `Mob.Test.scroll_info/2`),
+  so a page taller than the screen (an iPhone SE's 667 points, a long list
+  of recent peers) stays reachable, under the status bar rather than over
+  it; the footer stays put below it. On a screen it fits, it looks as if
+  nothing scrolled. Mob has no minimum height for a scroll's content, so the
+  footer can't instead ride at the end of a too-long page and still be
+  pinned on a tall one.
   """
   def page(children, opts \\ []) do
     top = Keyword.get(opts, :top, 16)
     bottom = Keyword.get(opts, :bottom, 24)
     gap = Keyword.get(opts, :gap, 20)
     side = Keyword.get(opts, :side, 24)
-    fill_height = Keyword.get(opts, :fill_height, true)
     align = Keyword.get(opts, :align)
     bg = Style.bg()
 
-    ~MOB"""
-    <Column
-      background={bg}
-      fill_width={true}
-      fill_height={fill_height}
-      padding_left={side}
-      padding_right={side}
-      padding_top={top}
-      padding_bottom={bottom}
-      gap={gap}
-      align={align}
-    >
-      {children |> clean() |> pinned(gap, align)}
-    </Column>
-    """
-  end
+    {body, footer} =
+      case children |> clean() |> Enum.split_while(&(&1 != :push_down)) do
+        {body, [:push_down | footer]} -> {body, footer}
+        {body, []} -> {body, []}
+      end
 
-  # The body before push_down/0 goes in a column that takes the leftover
-  # height, rather than a Spacer: on iOS a Spacer beside multi-line text
-  # squeezes the text into an ellipsis instead of letting it wrap.
-  defp pinned(children, gap, align) do
-    case Enum.split_while(children, &(&1 != :push_down)) do
-      {body, [:push_down | footer]} ->
-        body = align_children(body, align)
+    body = align_children(body, align)
+    footer = align_children(footer, align)
 
-        [
-          ~MOB"""
-          <Column fill_width={true} weight={1} gap={gap}>
+    if Keyword.get(opts, :fill_height, true) do
+      body_bottom = if footer == [], do: bottom, else: gap
+
+      # The top padding sits outside the Scroll: a ScrollView that meets the
+      # status bar's safe area draws its content up under the status bar.
+      ~MOB"""
+      <Column background={bg} fill_width={true} fill_height={true} padding_top={top}>
+        <Scroll id={:page} weight={1}>
+          <Column
+            fill_width={true}
+            padding_left={side}
+            padding_right={side}
+            padding_bottom={body_bottom}
+            gap={gap}
+          >
             {body}
           </Column>
-          """
-          | align_children(footer, align)
-        ]
-
-      {body, []} ->
-        align_children(body, align)
+        </Scroll>
+        {footer_column(footer, side, bottom, gap)}
+      </Column>
+      """
+    else
+      # Inside the screen's own Scroll: one column, the footer after the body.
+      ~MOB"""
+      <Column
+        background={bg}
+        fill_width={true}
+        padding_left={side}
+        padding_right={side}
+        padding_top={top}
+        padding_bottom={bottom}
+        gap={gap}
+      >
+        {body ++ footer}
+      </Column>
+      """
     end
+  end
+
+  defp footer_column([], _side, _bottom, _gap), do: nil
+
+  # Its top padding keeps the scroll's edge, where content is cut off, clear
+  # of the footer.
+  defp footer_column(footer, side, bottom, gap) do
+    ~MOB"""
+    <Column
+      fill_width={true}
+      padding_left={side}
+      padding_right={side}
+      padding_top={12}
+      padding_bottom={bottom}
+      gap={gap}
+    >
+      {footer}
+    </Column>
+    """
   end
 
   @doc "A column of `children` (nils dropped) `gap` apart; `align: :center` centres each."

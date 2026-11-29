@@ -82,7 +82,7 @@ defmodule Teleport.InviteScreen do
         <Text
           text={spaced(code)}
           font={:mono}
-          text_size={40}
+          text_size={34}
           letter_spacing={2}
           text_color={Style.text()}
           fill_width={false}

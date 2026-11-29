@@ -52,3 +52,8 @@ It is a trial build, iPhone and Android phones in portrait.
 - **Server:** from `server/`: `npm install`, `npm test`, and
   `npx wrangler deploy` with the TURN key secrets set (see
   `server/README.md`).
+
+## License
+
+[MIT](LICENSE). Bundled fonts (Inter, Space Grotesk, JetBrains Mono) are under the
+SIL Open Font License 1.1 (`app/priv/fonts/OFL.txt`).
