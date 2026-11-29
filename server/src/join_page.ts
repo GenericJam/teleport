@@ -51,6 +51,7 @@ export function joinPage(code: string): string {
   .note { background: var(--accent-soft); border-radius: 16px; padding: 14px 16px;
           color: var(--muted); font-size: 14px; }
   .note strong { color: var(--text); font-weight: 600; }
+  .note a { color: var(--accent); }
 </style>
 </head>
 <body>
@@ -72,9 +73,10 @@ export function joinPage(code: string): string {
   <a class="open" href="${appUrl}">Open in Teleport</a>
   <p class="note">
     <strong>Nothing happened?</strong> Teleport isn't on this phone yet. It's in
-    testing: ask whoever invited you for the test build (TestFlight on iPhone,
-    an APK on Android), install it, then come back and tap Open in Teleport, or
-    enter the code in the app.
+    testing. On Android, install the
+    <a href="https://github.com/GenericJam/teleport/releases/latest/download/teleport.apk">Teleport APK</a>;
+    on iPhone, ask whoever invited you for the TestFlight invite. Then come back
+    and tap Open in Teleport, or enter the code in the app.
   </p>
 </main>
 <script>window.location.href = ${JSON.stringify(appUrl)};</script>
