@@ -1,7 +1,7 @@
 # Teleport signaling Worker
 
 Coordinates 1:1 Teleport calls: hands out call codes, serves the join page
-the QR code points at, and relays WebRTC signaling between the two phones.
+an invite link opens, and relays WebRTC signaling between the two phones.
 Media never touches it; the phones connect peer to peer (via Cloudflare
 Realtime TURN when they must).
 

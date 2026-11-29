@@ -27,6 +27,8 @@ defmodule Teleport.MixProject do
       {:mob, "~> 0.9.35"},
       # 0.7.33: cpp_archive isolate_symbols, which mob_webrtc's native build needs.
       {:mob_dev, "~> 0.7.33", only: :dev, runtime: false},
+      # mix mob.icon --source (resizes icon_source.png, made from icon.svg).
+      {:image, "~> 0.54", only: :dev, runtime: false},
       {:ecto_sqlite3, "~> 0.18"},
       {:mob_webrtc, path: "/Users/kevin/code/mob_webrtc"},
       {:mint_web_socket, "~> 1.0"},

@@ -18,7 +18,8 @@ from the deploy; the app reads it from config `:teleport, :signal_url`).
 * `GET /j/<CODE>` → small HTML page: big "Open in Teleport" button
   linking `teleport://join/<CODE>` (and an automatic redirect attempt),
   the code in large type, and a note on how to install the test build.
-  This is what the QR code encodes, so a phone's camera app can open it.
+  This is the invite link the app shares, so the other phone can open it
+  from a message.
 * `GET /rooms/<CODE>/ws` (WebSocket upgrade) → the room. `404` for an
   unknown or expired code, `409` when two peers are already in it.
   Codes are case-insensitive on input; the server upper-cases.
